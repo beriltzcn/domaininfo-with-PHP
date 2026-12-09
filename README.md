@@ -1,21 +1,22 @@
 # Domain WHOIS Lookup (PHP)
 
-A small PHP application for looking up domain registration records with the [WhoisXML API](https://whois.whoisxmlapi.com/), saving selected fields in MariaDB/MySQL, and viewing or exporting the saved rows in a DataTables table.
+A small PHP application for looking up domain registration data with the [WhoisXML API](https://whois.whoisxmlapi.com/), saving selected fields in MariaDB/MySQL, and browsing or exporting saved results with DataTables.
 
-## What it does
+## Features
 
-- Accepts a comma-separated list of domains.
-- Requests WHOIS/RDAP data from WhoisXML API.
-- Stores domain, registrant name, email, phone, address, expiration value, and lookup time in the `domains` table.
-- Displays saved rows with table search, column visibility, and Excel export.
+- Submit up to 10 comma-separated domains per request.
+- Fetch WHOIS/RDAP data from WhoisXML API.
+- Store domain, registrant name, email, phone, address, expiration value, and lookup timestamp.
+- Browse saved rows with table search, column visibility, and Excel export.
+- Use PDO prepared statements for database writes.
 
 The application is a single PHP page: `beril.php`. The initial database definition is in `domains.sql`.
 
 ## Requirements
 
-- PHP 7.4 or newer (recommended).
+- PHP 7.4 or newer.
 - PHP extensions: PDO MySQL (`pdo_mysql`) and SimpleXML.
-- PHP URL stream access enabled (`allow_url_fopen=On`) for the current API request implementation.
+- PHP URL stream access enabled (`allow_url_fopen=On`).
 - MariaDB or MySQL.
 - A WhoisXML API account and API key. API usage may be subject to account limits or charges.
 
@@ -31,17 +32,17 @@ CREATE DATABASE domaininfo
   COLLATE utf8mb4_unicode_ci;
 ```
 
-Import the schema from the repository root:
+Import the starter schema from the repository root:
 
 ```sh
 mysql -u YOUR_DB_USER -p domaininfo < domains.sql
 ```
 
-> **Data safety:** `domains.sql` currently contains `DROP TABLE IF EXISTS domains`. Importing it again deletes the existing `domains` table and its rows before recreating it. Back up any data first. For repeatable deployments, replace this dump-style script with a non-destructive migration.
+The script uses `CREATE TABLE IF NOT EXISTS`, so rerunning it will not drop existing rows. It only creates the initial table; it does not update columns in a database created from an older version of the schema. Back up existing data and prepare a migration before changing an existing installation.
 
 ### 2. Configure environment variables
 
-Set the database connection values and API key in the environment of the PHP process. Do not commit real credentials to Git.
+Set these variables in the environment used by the PHP process. The application requires all five variables to be present; an empty database password is allowed only if your database is configured that way. Never commit real credentials to Git.
 
 Bash:
 
@@ -63,8 +64,6 @@ $env:DB_PASS = 'YOUR_DB_PASSWORD'
 $env:WHOISXML_API_KEY = 'YOUR_WHOISXML_API_KEY'
 ```
 
-The PHP script currently falls back to a local database host, the `root` database user, an empty database password, and a placeholder API key when variables are absent. Set every value explicitly, especially outside a local disposable development database.
-
 ### 3. Start the local PHP server
 
 Run this from the repository root:
@@ -73,41 +72,39 @@ Run this from the repository root:
 php -S 127.0.0.1:8000
 ```
 
-Then open [http://127.0.0.1:8000/beril.php](http://127.0.0.1:8000/beril.php).
+Open [http://127.0.0.1:8000/beril.php](http://127.0.0.1:8000/beril.php).
 
-The built-in server is for local development, not production hosting. Keep it bound to localhost.
+The PHP built-in server is for local development. Keep it bound to localhost; do not use it as a production server.
 
-## Important security and data limitations
+## Security and operational notes
 
-The current code is an early prototype. Before making it available to other people or exposing it to the internet:
+This is still a small prototype. Before making it available to other people:
 
-- Add authentication and authorization. The page displays every saved registrant record, including contact details, to anyone who can open it.
-- Change lookup submissions from GET to POST and add CSRF protection. GET requests currently trigger API calls and database writes, and put submitted domain names in the URL.
-- Validate and cap batch size. The current code accepts an unlimited number of comma-separated values and processes them sequentially.
-- Stop rendering raw database exception details to visitors; log diagnostic details server-side instead.
-- Add request timeouts, HTTP status handling, API error handling, and clear per-domain result reporting.
-- Confirm and correct the WhoisXML XML response mapping. The API response data is nested under `WhoisRecord` (with `registryData` also available); the current script reads registrant fields from the XML document root, so lookups may save empty registrant values. It also reads expiration only from `registryData`, which may be absent for some records.
-- Decide how to handle repeat lookups. The current table allows duplicate rows for the same domain and stores date/time values as strings.
-- Set a retention policy for registrant contact data and restrict database and export access.
+- Add authentication and authorization. The page displays all saved registrant contact details to anyone who can reach it.
+- Restrict access at the web server or network layer until application authentication is implemented.
+- Add rate limiting and usage controls to protect the API key and paid API quota. Requests are processed sequentially and can take a long time if the API is slow.
+- Set a retention policy for registrant contact data and protect database backups and Excel exports.
+- For larger workloads, move lookups to a background queue and paginate the records server-side.
 
-These are known limitations of the current code, not features provided by this README.
+The form uses POST, validates the batch, allows at most 10 domains, uses a CSRF token, and redirects after submission to avoid accidental repeat submissions on refresh. The API request has a 100-second timeout and sends the API key in an Authorization header. Database and API errors are logged or summarized without exposing raw server errors in the page.
 
-## Current implementation notes
-
-- Database writes use PDO prepared statements.
-- API keys and database settings can be supplied through environment variables.
-- The page loads jQuery and DataTables from public CDNs, so a browser needs access to those hosts.
-- DataTables currently receives all saved rows at once; large histories should use server-side pagination.
+The XML parser reads registrant and expiration fields from the WhoisXML `WhoisRecord` structure and falls back to `registryData` where available. Some domains have incomplete or privacy-redacted WHOIS data, so empty contact fields can still be a valid API result.
 
 ## Project files
 
 | File | Purpose |
 | --- | --- |
 | `beril.php` | Form handling, API request, database access, and results table |
-| `domains.sql` | Initial `domains` table definition |
+| `domains.sql` | Non-destructive starter table definition |
 
-## Contributing and license
+## Current limitations
 
-Work in your own fork or feature branch, and avoid committing API keys, database passwords, or real registrant data.
+- Repeated lookups create new historical rows; they do not update an existing domain row.
+- Expiration is retained as provider text because WHOIS date formats can vary. Fresh databases use a datetime type only for the local lookup timestamp.
+- The results table loads all saved rows into the page. Use server-side pagination for large datasets.
+- jQuery and DataTables are loaded from public CDNs, so browsers need access to those hosts.
+- No license file is included. Until the repository owner adds a license, reuse and redistribution permissions are not clearly granted.
 
-No license file is currently included. Until the repository owner selects and adds a license, reuse and redistribution permissions are not clearly granted.
+## Contributing
+
+Work in your own fork or feature branch. Do not commit API keys, database passwords, or real registrant data.
